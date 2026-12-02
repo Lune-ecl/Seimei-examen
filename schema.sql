@@ -94,6 +94,14 @@ create table if not exists public.migrations (
   le  timestamptz not null default now()
 );
 
+-- Réveil automatique : la tâche GitHub « Garder la base éveillée » écrit ici chaque matin,
+-- pour que Supabase ne mette pas le projet gratuit en pause (une semaine sans activité en base)
+create table if not exists public.reveil (
+  id      int primary key default 1 check (id = 1),
+  dernier timestamptz not null default now(),
+  nb      bigint not null default 1
+);
+
 -- Temps par question passé de 15 à 20 secondes, une seule fois ; ensuite la gérance le règle
 do $$
 begin
@@ -110,7 +118,9 @@ alter table public.questions   enable row level security;
 alter table public.passages    enable row level security;
 alter table public.essais_code enable row level security;
 alter table public.migrations  enable row level security;
-revoke all on table public.reglages, public.questions, public.passages, public.essais_code, public.migrations from anon, authenticated;
+alter table public.reveil      enable row level security;
+revoke all on table public.reglages, public.questions, public.passages, public.essais_code, public.migrations, public.reveil
+  from anon, authenticated;
 
 -- =============================================================
 --  Outils internes (non appelables depuis le site)
@@ -446,6 +456,7 @@ begin
   return jsonb_build_object(
     'seuil', r.seuil_reussite, 'nbQuestions', r.nb_questions, 'nbElim', r.nb_eliminatoires,
     'secondes', r.secondes_par_question, 'bonusElim', r.bonus_eliminatoire,
+    'reveil', (select floor(extract(epoch from v.dernier) * 1000) from public.reveil v where v.id = 1),
     'passages', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', p.id, 'nom', p.nom, 'prenom', p.prenom, 'statut', p.statut,
@@ -624,6 +635,26 @@ begin
 end $$;
 
 -- =============================================================
+--  Réveil automatique (.github/workflows/garder-base-eveillee.yml)
+-- =============================================================
+
+-- Une vraie écriture en base chaque matin : Supabase regarde l'activité en base sur
+-- une semaine pour décider d'une pause. Sans code de gérance (la tâche n'a que la clé
+-- publique) ; au plus une écriture par minute, l'appeler en boucle ne sert donc à rien.
+create or replace function public.reveil_base()
+returns jsonb language plpgsql volatile security definer set search_path = ''
+as $$
+declare
+  r public.reveil;
+begin
+  insert into public.reveil as v (id, dernier, nb) values (1, now(), 1)
+  on conflict (id) do update set dernier = now(), nb = v.nb + 1
+    where v.dernier < now() - interval '1 minute';
+  select * into r from public.reveil where id = 1;
+  return jsonb_build_object('ok', true, 'dernier', floor(extract(epoch from r.dernier) * 1000), 'nb', r.nb);
+end $$;
+
+-- =============================================================
 --  Droits : le site (rôle anon) n'appelle que les fonctions publiques
 -- =============================================================
 revoke execute on function
@@ -638,7 +669,7 @@ grant execute on function
   public.repondre_eliminatoire(text, int, int, int, int, jsonb),
   public.lire_resultats(text), public.supprimer_passage(text, text), public.modifier_resultat(text, text, text, text),
   public.lire_questions(text), public.enregistrer_question(text, jsonb), public.supprimer_question(text, text),
-  public.modifier_reglages(text, jsonb)
+  public.modifier_reglages(text, jsonb), public.reveil_base()
   to anon, authenticated;
 
 notify pgrst, 'reload schema';

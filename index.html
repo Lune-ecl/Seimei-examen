@@ -477,6 +477,16 @@ main { position: relative; z-index: 2; max-width: 1160px; min-height: calc(100vh
 .echelle { display: flex; justify-content: space-between; font: 500 .74rem var(--font-mono); color: var(--brume); }
 .presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .presets-lib { margin-right: 4px; font-size: .7rem; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--sable); }
+.reveil { gap: 10px; margin-top: 16px; }
+.reveil-tete { display: flex; align-items: center; gap: 10px; }
+.reveil-tete h3 { font: 700 1.15rem/1.2 var(--font-titre); }
+.reveil-point { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--brume); }
+.reveil-ok .reveil-point { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+.reveil-vieux .reveil-point { background: var(--ambre); box-shadow: 0 0 10px var(--ambre); }
+.reveil-ko .reveil-point { background: var(--ko); box-shadow: 0 0 10px var(--ko); }
+.reveil-etat { font-weight: 700; }
+.reveil-vieux .reveil-etat { color: #f4d9a0; }
+.reveil-ko .reveil-etat { color: #ffb0a2; }
 .ed-cases { display: grid; gap: 10px; }
 .case { display: flex; align-items: center; gap: 10px; font-size: .92rem; color: var(--papier-2); cursor: pointer; }
 .case input { width: 18px; height: 18px; accent-color: var(--chakra); }
@@ -825,6 +835,14 @@ main { position: relative; z-index: 2; max-width: 1160px; min-height: calc(100vh
             <button type="submit" class="btn btn-chakra" id="temps-enregistrer" disabled>Enregistrer</button>
           </div>
         </form>
+        <section class="carte reglage reveil" id="reveil" aria-labelledby="reveil-titre">
+          <div class="reveil-tete">
+            <span class="reveil-point" aria-hidden="true"></span>
+            <h3 id="reveil-titre">Réveil automatique de la base</h3>
+          </div>
+          <p class="note">Supabase met en pause une base gratuite après une semaine sans activité. Chaque matin, une tâche GitHub (« Garder la base éveillée ») y fait une petite écriture pour l’éviter.</p>
+          <p class="reveil-etat" id="reveil-texte"></p>
+        </section>
       </div>
     </div>
   </section>
@@ -1485,6 +1503,7 @@ const CONFIG = {
     rendreListe();
     if (g.questions) rendreBanque();
     if (g.onglet === 'reglages' && Number($('temps-curseur').value) === g.secondesEnregistrees) rendreReglages();
+    rendreReveil();
   }
 
   const ONGLETS_GERANCE = ['resultats', 'questions', 'reglages'];
@@ -2153,6 +2172,32 @@ const CONFIG = {
     g.secondesEnregistrees = (g.donnees || etat.infos).secondes;
     cacherErreur('erreur-temps');
     majCurseur(g.secondesEnregistrees);
+    rendreReveil();
+  }
+
+  // Dernière écriture de la tâche GitHub « Garder la base éveillée » (reveil_base) :
+  // vert si elle date de moins de 2 jours, ambre jusqu’à 5 jours, rouge au-delà (pause à 7 jours).
+  const JOUR_MS = 24 * 60 * 60 * 1000;
+
+  function quand(ms) {
+    const jour = (t) => new Date(t).toDateString();
+    if (jour(ms) === jour(Date.now())) return 'aujourd’hui à ' + heure(ms);
+    if (jour(ms) === jour(Date.now() - JOUR_MS)) return 'hier à ' + heure(ms);
+    return 'le ' + dateCourte(ms).replace(' · ', ' à ');
+  }
+
+  function rendreReveil() {
+    const d = etat.gerance.donnees;
+    const ms = d && typeof d.reveil === 'number' ? d.reveil : null;
+    const age = ms ? Date.now() - ms : 0;
+    const bloc = $('reveil');
+    bloc.classList.remove('reveil-ok', 'reveil-vieux', 'reveil-ko');
+    if (ms) bloc.classList.add(age < 2 * JOUR_MS ? 'reveil-ok' : age < 5 * JOUR_MS ? 'reveil-vieux' : 'reveil-ko');
+    $('reveil-texte').textContent = ms
+      ? 'Dernier réveil : ' + quand(ms) + '.' + (age >= 2 * JOUR_MS ? ' C’est ancien : regarde l’onglet Actions du dépôt GitHub.' : '')
+      : d && 'reveil' in d
+        ? 'Aucun réveil enregistré pour l’instant : la tâche passe chaque matin vers 6 h (7 h en été).'
+        : 'Relance schema.sql dans Supabase pour voir ici l’heure du dernier réveil.';
   }
 
   function majCurseur(valeur) {

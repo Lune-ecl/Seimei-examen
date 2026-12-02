@@ -1,0 +1,46 @@
+# Garde la base Supabase éveillée.
+# Supabase met en pause un projet gratuit après une semaine sans activité en base :
+# chaque matin, cette tâche appelle reveil_base() (une petite écriture, voir schema.sql)
+# avec la clé PUBLIQUE du site, la même que dans index.html (rien de secret ici).
+# Elle se réactive aussi elle-même : sans cela, GitHub coupe les tâches planifiées
+# d'un dépôt public après 60 jours sans activité.
+name: Garder la base éveillée
+
+on:
+  schedule:
+    - cron: "17 5 * * *" # chaque jour à 5 h 17 UTC (6 h 17 à Paris en hiver, 7 h 17 en été)
+  workflow_dispatch: # bouton « Run workflow » dans l'onglet Actions du dépôt
+  push:
+    branches: [main]
+    paths: [".github/workflows/garder-base-eveillee.yml"] # un essai à chaque modification de ce fichier
+
+permissions:
+  actions: write # pour se réactiver elle-même (dernière étape)
+
+jobs:
+  reveil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SUPABASE_URL: https://inshdgnzkxyxwikeavul.supabase.co
+      SUPABASE_KEY: sb_publishable_FaD9aSyIdNxNY6aXe07N1w_ZeQ1W694
+    steps:
+      - name: Réveiller la base
+        run: |
+          appel() {
+            curl --silent --show-error --fail-with-body --retry 4 --retry-delay 15 --retry-connrefused --max-time 30 \
+              -X POST "$SUPABASE_URL/rest/v1/rpc/$1" \
+              -H "apikey: $SUPABASE_KEY" -H "Content-Type: application/json" -d '{}'
+          }
+          if reponse=$(appel reveil_base); then
+            echo "Base réveillée : $reponse"
+          else
+            echo "::warning::reveil_base indisponible (schema.sql pas encore relancé ?) : $reponse"
+            reponse=$(appel infos_examen)
+            echo "Base réveillée par une simple lecture : $reponse"
+          fi
+
+      - name: Rester active malgré 60 jours sans commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/garder-base-eveillee.yml/enable"
